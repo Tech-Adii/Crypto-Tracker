@@ -6,7 +6,8 @@ let symbol,
   playing,
   compare,
   depthTimer,
-  book = [],
+  depthExpiry,
+  book = null,
   generation = 0;
 const depthArchive = new Map();
 const dialog = () => $("#detail");
@@ -52,7 +53,8 @@ function draw() {
   }
   $("#plot").innerHTML = line(other, "#b68c4f") + line(main, "#396f54");
   $("#value").textContent = "$" + fmt(rows[index][1]);
-  $("#timestamp").textContent = new Date(rows[index][0]).toLocaleString();
+  $("#timestamp").textContent =
+    "Candle closed " + new Date(rows[index][0] + 60000).toLocaleString();
   $("#bounds").textContent =
     time(visible[0][0]) +
     " — " +
@@ -79,41 +81,88 @@ async function loadBook(id, s) {
   try {
     const data = await request("depth", { symbol: s + "USDT", limit: 100 });
     if (id !== generation || !dialog().open) return;
-    book = data.asks;
-    const bestAsk = +book[0][0],
+    if (!data.asks.length || !data.bids.length) throw Error("Empty book");
+    book = { asks: data.asks, bids: data.bids, received: Date.now() };
+    clearTimeout(depthExpiry);
+    depthExpiry=setTimeout(()=>{if(id===generation){book=null;cost();$("#booktime").textContent="Last order book expired. Waiting for a fresh sample."}},15000);
+    const bestAsk = +book.asks[0][0],
       bestBid = +data.bids[0][0];
     const samples = depthArchive.get(s) || [];
     samples.push({
       t: Date.now(),
-      spread: (100 * (bestAsk - bestBid)) / bestAsk,
-      qty: book.slice(0, 10).reduce((n, [p, q]) => n + p * q, 0),
+      spread: (200 * (bestAsk - bestBid)) / (bestAsk + bestBid),
+      qty: book.asks.slice(0, 10).reduce((n, [p, q]) => n + p * q, 0),
     });
     depthArchive.set(s, samples.slice(-120));
-    $("#booktime").textContent = "Order book sampled " + time(Date.now());
+    $("#booktime").textContent =
+      "Received " +
+      new Date(book.received).toLocaleTimeString() +
+      " · Bid " +
+      bestBid.toLocaleString("en-US", { maximumFractionDigits: 8 }) +
+      " / Ask " +
+      bestAsk.toLocaleString("en-US", { maximumFractionDigits: 8 });
     cost();
     depthView();
   } catch {
     if (id === generation) {
-      book = [];
+      book = null;
       cost();
       $("#booktime").textContent = "Live order book unavailable";
     }
   }
 }
 function cost() {
-  const n = +$("#size").value,
-    result = book.length && n > 0 && estimate(book, n);
-  $("#cost").textContent = result
-    ? "Estimated average fill $" +
-      fmt(result) +
-      " · " +
-      ((result / +book[0][0] - 1) * 100).toFixed(4) +
-      "% above best ask · fees excluded."
-    : !book.length
-      ? "Waiting for a live order book."
-      : n <= 0
-        ? "Enter a positive order size."
-        : "Order exceeds the displayed ask depth.";
+  const out = $("#cost"),
+    n = Number($("#size").value),
+    fee = Number($("#costfee").value);
+  if (!book || Date.now() - book.received > 15000) {
+    out.textContent = "A fresh order book is required to estimate a fill.";
+    return;
+  }
+  if (
+    n <= 0 ||
+    !Number.isFinite(n) ||
+    $("#costfee").value === "" ||
+    fee < 0 ||
+    fee > 5
+  ) {
+    out.textContent = "Enter a positive size and a fee between 0% and 5%.";
+    return;
+  }
+  const sell = $("#side").value === "Sell";
+  let fill, gross;
+  if (sell) {
+    let left = n;
+    gross = 0;
+    for (const [price, size] of book.bids) {
+      const qty = Math.min(left, +size);
+      gross += qty * price;
+      left -= qty;
+      if (left <= 0) break;
+    }
+    if (left === 0) fill = gross / n;
+  } else {
+    fill = estimate(book.asks, n);
+    gross = n;
+  }
+  if (!fill) {
+    out.textContent = "Size exceeds the displayed depth.";
+    return;
+  }
+  const top = +(sell ? book.bids : book.asks)[0][0];
+  const impact = Math.abs(fill / top - 1) * 100;
+  const cost = (gross * fee) / 100;
+  out.textContent =
+    "Estimated average fill " +
+    fill.toLocaleString("en-US", { maximumFractionDigits: 8 }) +
+    " USDT · Impact " +
+    impact.toFixed(4) +
+    "% · Fee " +
+    fmt(cost) +
+    " USDT · " +
+    (sell ? "Net proceeds " : "Total cost ") +
+    fmt(gross + (sell ? -cost : cost)) +
+    " USDT.";
 }
 function depthView() {
   const a = depthArchive.get(symbol) || [];
@@ -141,7 +190,7 @@ export function openDesk(s, eventTime) {
   if (index < 0) index = rows.length - 1;
   compare = false;
   stop();
-  book = [];
+  book = null;
   generation++;
   const id = generation;
   $("#workspace").innerHTML =
@@ -157,7 +206,7 @@ export function openDesk(s, eventTime) {
     (s !== "BTC"
       ? '<label><input id="compare" type="checkbox"> Compare BTC performance <small>(gold line)</small></label>'
       : "") +
-    '<section class="study"><h3>Similar moves</h3><p id="similar"></p></section><section class="study"><h3>Live trade cost</h3><p id="booktime">Fetching order book…</p><label>Market buy <input id="size" type="number" min="1" value="1000" style="width:110px"> USDT</label><p id="cost"></p></section><section class="study"><h3>Liquidity replay</h3><p>Scrub through book samples captured every 10 seconds while this asset is open.</p><input type="range" min="0" max="0" value="0" id="depthstep" aria-label="Recorded order book sample"><p id="depthread"></p></section>';
+    '<section class="study"><h3>Similar moves</h3><p id="similar"></p></section><section class="study"><h3>Live trade cost</h3><p id="booktime">Fetching order book…</p><div class="rowform"><label>Side<select id="side"><option>Buy</option><option>Sell</option></select></label><label id="amountlabel"><span>Buy amount (USDT)</span><input id="size" type="number" step="any" min="0" value="1000"></label><label>Fee (%)<input id="costfee" type="number" min="0" max="5" step=".01" value=".10"></label></div><p id="cost"></p></section><section class="study"><h3>Liquidity replay</h3><p>Scrub through book samples captured every 10 seconds while this asset is open.</p><input type="range" min="0" max="0" value="0" id="depthstep" aria-label="Recorded order book sample"><p id="depthread"></p></section>';
   dialog().showModal();
   dialog().scrollTop = 0;
   draw();
@@ -193,7 +242,7 @@ export function openDesk(s, eventTime) {
     state.journal.unshift({
       symbol: s,
       price: rows[index][1],
-      time: rows[index][0],
+      time: rows[index][0] + 60000,
       setup: m
         ? "5m " + pct(m.change) + " · " + m.volume.toFixed(1) + "× volume"
         : "",
@@ -205,11 +254,23 @@ export function openDesk(s, eventTime) {
     }, 1200);
   };
   $("#size").oninput = cost;
+  $("#costfee").oninput = cost;
+  $("#side").onchange = () => {
+    const sell = $("#side").value === "Sell";
+    $("#amountlabel span").textContent = sell
+      ? "Sell quantity (" + s + ")"
+      : "Buy amount (USDT)";
+    $("#size").value = sell
+      ? +(1000 / state.quotes[s].price).toPrecision(5)
+      : 1000;
+    cost();
+  };
   $("#depthstep").oninput = depthView;
   $(".close").onclick = () => dialog().close();
   dialog().onclose = () => {
     stop();
     clearInterval(depthTimer);
+    clearTimeout(depthExpiry);
     generation++;
   };
   loadBook(id, s);

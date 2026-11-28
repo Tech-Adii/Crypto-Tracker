@@ -1,4 +1,15 @@
-import { assets, symbols, tickers, history, radar, measure } from "./market.js";
+import { researchPage, wireResearch } from "./research.js";
+import {
+  assets,
+  symbols,
+  tickers,
+  history,
+  radar,
+  measure,
+  request,
+  syncClock,
+  exchangeNow,
+} from "./market.js";
 import { openDesk } from "./desk.js";
 export const $ = (s) => document.querySelector(s);
 export const fmt = (n) =>
@@ -42,6 +53,22 @@ let layout = read("layout", "Classic"),
   search = "",
   heat = read("heat", "24h change"),
   lastStream = 0;
+const tickDigits = {};
+function quotedPrice(s) {
+  const price = state.quotes[s].price;
+  return price.toLocaleString("en-US", {
+    minimumFractionDigits: tickDigits[s] ?? 2,
+    maximumFractionDigits: tickDigits[s] ?? 8,
+  });
+}
+function quoteAge(s) {
+  const q = state.quotes[s];
+  if (!q.source) return "Snapshot";
+  const age = Math.max(0, Math.floor((exchangeNow() - q.time) / 1000));
+  return age > 90
+    ? "Stale · " + new Date(q.time).toLocaleDateString()
+    : q.source + " · " + age + "s";
+}
 const badge = (n) =>
   '<span class="pct ' + (n < 0 ? "neg" : "") + '">' + pct(n) + "</span>";
 function spark(values) {
@@ -84,10 +111,13 @@ function quote(s) {
     '</strong><span class="sub">' +
     s +
     ' / USDT</span></span></span><strong class="price">$' +
-    fmt(q.price) +
-    "</strong>" +
+    quotedPrice(s) +
+    '</strong><span class="daymove">' +
     badge(q.change) +
-    ' <span class="sub">24h</span>' +
+    "</span>" +
+    ' <span class="sub">24h</span><small class="age">' +
+    quoteAge(s) +
+    "</small>" +
     graph(s) +
     "</button>"
   );
@@ -121,9 +151,12 @@ function table(list) {
               assets[s][0] +
               "</strong><small>" +
               s +
-              "</small></span></button></td><td>$" +
-              fmt(q.price) +
-              "</td><td>" +
+              '</small></span></button></td><td class="lastprice"><span>$' +
+              quotedPrice(s) +
+              '</span><small class="age">' +
+              quoteAge(s) +
+              "</small>" +
+              "</td><td class='daymove'>" +
               badge(q.change) +
               '</td><td class="volcol">' +
               volume(q.volume) +
@@ -149,7 +182,9 @@ function table(list) {
         "</p>";
 }
 const route = () =>
-  ["watchlist", "alerts", "journal"].includes(location.hash.slice(1))
+  ["watchlist", "alerts", "journal", "research"].includes(
+    location.hash.slice(1),
+  )
     ? location.hash.slice(1)
     : "overview";
 function updateTable() {
@@ -170,7 +205,12 @@ function eventList() {
         '"><span class="tag">' +
         (e.change >= 0 ? "↗ Upward move" : "↘ Downward move") +
         "</span><small>" +
-        time(e.time) +
+        new Date(e.time + 60000).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        }) +
         "</small><strong>" +
         assets[e.symbol][0] +
         " " +
@@ -240,7 +280,7 @@ function market() {
           "</button>",
       )
       .join("") +
-    '</div><input class="search" type="search" aria-label="Search assets" placeholder="⌕  Find an asset"></div><div class="scroll" id="table"></div></section><section class="panel"><div class="heading"><h2>Market radar</h2><span class="tag">Past hour</span></div><p class="muted">5-minute moves ranked by price and volume.</p><div id="events">' +
+    '</div><input class="search" type="search" aria-label="Search assets" placeholder="⌕  Find an asset"></div><div class="scroll" id="table"></div></section><section class="panel"><div class="heading"><h2>Market radar</h2><span class="tag">Loaded hour</span></div><p class="muted">Strongest 5-minute moves in the latest hour of candles for each pair. Times show when the signal candle closed.</p><div id="events">' +
     eventList() +
     '</div></section></div><section class="panel"><div class="heading"><h2>Market heatmap</h2><select id="metric" aria-label="Heatmap metric">' +
     ["24h change", "BTC relative", "Volume multiple"]
@@ -313,18 +353,27 @@ function render() {
   $(".hero h1").innerHTML =
     {
       overview: "Market overview",
+      research: "Trade research",
       watchlist: "Your watchlist",
       alerts: "Price alerts",
       journal: "Trading journal",
     }[r] + "<span>.</span>";
   $(".hero p").textContent = {
     overview: "Prices, momentum and the moves worth a closer look.",
+    research: "Test a setup against market history, then size a spot position.",
     watchlist: "The markets you follow, together in one place.",
     alerts: "Keep an eye on the conditions that matter to you.",
     journal: "Review the entries from your market replays.",
   }[r];
   $("#body").innerHTML =
-    r === "alerts" ? alerts() : r === "journal" ? journal() : market();
+    r === "research"
+      ? researchPage()
+      : r === "alerts"
+        ? alerts()
+        : r === "journal"
+          ? journal()
+          : market();
+  if (r === "research") wireResearch(state.quotes);
   document.body.dataset.layout = layout;
   if ($(".search")) $(".search").value = search;
   updateTable();
@@ -333,29 +382,50 @@ let receivedQuote = false;
 function status() {
   const q = state.quotes.BTC;
   if (!q) return;
-  const fresh = receivedQuote && Date.now() - q.time < 90000;
+  const fresh =
+    receivedQuote &&
+    symbols.every(
+      (s) =>
+        state.quotes[s].source && exchangeNow() - state.quotes[s].time < 90000,
+    );
   state.live = fresh;
   $("#status").classList.toggle("live", fresh);
   $("#status").textContent = fresh
     ? Date.now() - lastStream < 12000
       ? "Live stream"
       : "Binance feed"
-    : "Saved snapshot";
+    : receivedQuote
+      ? "Partial or stale feed"
+      : "Saved snapshot";
   $("#source").textContent =
     "Binance spot · Quotes " + new Date(q.time).toLocaleString() + " · USDT";
 }
 function refreshPrices() {
   status();
-  if ($("#table") && !$("#table").contains(document.activeElement))
-    updateTable();
-  if ($(".cards") && !$(".cards").contains(document.activeElement))
-    $(".cards").innerHTML = symbols.slice(0, 3).map(quote).join("");
+  for (const el of document.querySelectorAll(".quote,tbody .pair")) {
+    const s = el.dataset.open,
+      card = el.matches(".quote"),
+      node = card ? el : el.closest("tr");
+    const price = node.querySelector(card ? ".price" : ".lastprice span"),
+      value = quotedPrice(s);
+    if (price.textContent !== "$" + value) price.textContent = "$" + value;
+    const age = node.querySelector(".age"),
+      label = quoteAge(s);
+    if (age.textContent !== label) age.textContent = label;
+    const change = node.querySelector(".daymove");
+    if (change.textContent !== pct(state.quotes[s].change))
+      change.innerHTML = badge(state.quotes[s].change);
+    if (!card)
+      node.querySelector(".volcol").textContent = volume(
+        state.quotes[s].volume,
+      );
+  }
 }
 function evaluate() {
   for (const r of state.rules) {
     const rows = state.candles[r.symbol],
       m = measure(rows, rows.length - 1);
-    if (!m || Date.now() - m.time > 150000 || r.fired === m.time) continue;
+    if (!m || exchangeNow() - m.time > 150000 || r.fired === m.time) continue;
     if (
       (r.direction === "Rise" ? m.change : -m.change) >= r.move &&
       m.volume >= r.vol
@@ -373,18 +443,38 @@ function evaluate() {
   }
   save("rules", state.rules);
 }
+let refreshing = false;
 async function refresh() {
-  const result = await Promise.allSettled([tickers(), ...symbols.map(history)]);
-  if (result[0].status === "fulfilled") {
-    receivedQuote = true;
-    for (const [s,q] of Object.entries(result[0].value)) {
-      if (q.time >= state.quotes[s].time) state.quotes[s] = q;
+  if (refreshing) return;
+  refreshing = true;
+  const quotes = tickers()
+    .then((batch) => {
+      receivedQuote = true;
+      for (const [s, q] of Object.entries(batch)) {
+        if (q.time >= state.quotes[s].time)
+          state.quotes[s] = { ...q, source: "REST" };
+      }
+    })
+    .catch(() => {});
+  const pending = [...symbols];
+  async function load() {
+    while (pending.length) {
+      const s = pending.shift();
+      try {
+        state.candles[s] = await history(s, state.candles[s]);
+      } catch {
+        /* Keep this pair's last verified history. */
+      }
     }
   }
-  symbols.forEach((s, i) => {
-    if (result[i + 1].status === "fulfilled")
-      state.candles[s] = result[i + 1].value;
-  });
+  await Promise.all([quotes, load(), load(), load()]);
+  refreshing = false;
+  if ($("#table") && !$("#table").contains(document.activeElement))
+    updateTable();
+  if ($(".cards"))
+    document.querySelectorAll(".quote").forEach((el) => {
+      el.querySelector(".spark").outerHTML = graph(el.dataset.open);
+    });
   refreshPrices();
   evaluate();
   if ($("#events")) $("#events").innerHTML = eventList();
@@ -401,7 +491,13 @@ function connect() {
       s = d.s.slice(0, -4);
     if (!assets[s] || d.E < state.quotes[s].time) return;
     receivedQuote = true;
-    state.quotes[s] = { price: +d.c, change: +d.P, volume: +d.q, time: d.E };
+    state.quotes[s] = {
+      price: +d.c,
+      change: +d.P,
+      volume: +d.q,
+      time: d.E,
+      source: "Stream",
+    };
     lastStream = Date.now();
   };
   ws.onclose = () => setTimeout(connect, 10000);
@@ -502,14 +598,30 @@ async function boot() {
       .toUpperCase();
   render();
   status();
-  await refresh();
+  void syncClock();
+  request("exchangeInfo", {
+    symbols: JSON.stringify(symbols.map((s) => s + "USDT")),
+  })
+    .then((info) => {
+      for (const item of info.symbols) {
+        const tick = item.filters.find(
+          (f) => f.filterType === "PRICE_FILTER",
+        )?.tickSize;
+        if (tick)
+          tickDigits[item.baseAsset] = (
+            tick.replace(/0+$/, "").split(".")[1] || ""
+          ).length;
+      }
+    })
+    .catch(() => {});
   connect();
+  void refresh();
   setInterval(() => {
     if (!document.hidden) refresh();
   }, 60000);
   setInterval(() => {
     if (!document.hidden) refreshPrices();
-  }, 3500);
+  }, 500);
 }
 boot().catch(() => {
   $("#status").textContent = "Feed unavailable";

@@ -17,11 +17,21 @@ export async function request(path, params = {}) {
       path +
       "?" +
       new URLSearchParams(params),
-    { signal: AbortSignal.timeout(10000) },
+    { signal: AbortSignal.timeout(20000) },
   );
   if (!res.ok) throw Error("Binance returned " + res.status);
   return res.json();
 }
+let offset = 0;
+export async function syncClock() {
+  try {
+    const sent = Date.now();
+    const result = await request("time");
+    const end = Date.now();
+    offset = result.serverTime - (sent + end) / 2;
+  } catch {}
+}
+export const exchangeNow = () => Date.now() + offset;
 export async function tickers() {
   const rows = await request("ticker/24hr", {
     symbols: JSON.stringify(symbols.map((s) => s + "USDT")),
@@ -38,13 +48,25 @@ export async function tickers() {
     ]),
   );
 }
-export async function history(symbol) {
+export async function history(symbol, prior = []) {
+  const last = prior.at(-1)?.[0];
+  const reuse = last && exchangeNow() - last < 359 * 60000;
   const rows = await request("klines", {
     symbol: symbol + "USDT",
     interval: "1m",
     limit: 360,
+    ...(reuse ? { startTime: last + 60000 } : {}),
   });
-  return rows.slice(0, -1).map((r) => [r[0], +r[4], +r[7], +r[2], +r[3]]);
+  const closed = rows
+    .slice(0, -1)
+    .map((r) => [r[0], +r[4], +r[7], +r[2], +r[3]]);
+  const merged = (reuse ? prior.concat(closed) : closed).slice(-359);
+  if (
+    merged.length < 36 ||
+    merged.some((row, i) => i > 0 && row[0] !== merged[i - 1][0] + 60000)
+  )
+    throw Error("Incomplete candle history");
+  return merged;
 }
 export function measure(rows, i) {
   if (i < 35) return null;

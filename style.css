@@ -699,3 +699,102 @@ body[data-layout="Watch only"] .grid > section:last-child {
     grid-template-columns: 1fr;
   }
 }
+.age {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.research {
+  margin-bottom: 18px;
+}
+.research details {
+  margin: 15px 0 2px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.research summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+.research details p {
+  font-size: 13px;
+  color: var(--dim);
+  max-width: 85ch;
+}
+.research-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  align-items: end;
+}
+.research-fields input,
+.research-fields select,
+.research-fields button {
+  width: 100%;
+  min-width: 0;
+}
+.readouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1px;
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--line);
+}
+.readouts div {
+  background: #f3f5ee;
+  padding: 12px;
+}
+.readouts strong {
+  display: block;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.fills {
+  max-height: 320px;
+}
+.fills th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+}
+@media (max-width: 640px) {
+  .mast nav {
+    gap: 0;
+  }
+  .mast nav a {
+    padding-inline: 5px;
+  }
+  .research-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .age {
+    font-size: 9px;
+  }
+  .quote .spark {
+    margin-top: 4px;
+  }
+}
+.balance-chart {
+  margin: 14px 0;
+  padding: 14px 16px;
+  background: #f5f5ec;
+  border-radius: 9px;
+}
+.balance-chart figcaption {
+  font-size: 13px;
+  font-weight: 600;
+}
+.balance-chart svg {
+  display: block;
+  width: 100%;
+  height: 80px;
+  margin: 10px 0;
+}
+.balance-chart small {
+  color: var(--dim);
+}
