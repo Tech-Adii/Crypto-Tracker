@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f6f1" />
+    <meta
+      name="description"
+      content="Follow Binance spot markets, replay price moves, and test paper trades in Coinfolio."
+    />
+    <title>Coinfolio · Crypto Tracker</title>
+    <link rel="icon" href="assets/mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap mast">
+        <a class="brand" href="#overview"
+          ><img src="assets/mark.svg" alt="" />Coinfolio</a
+        >
+        <nav aria-label="Workspace">
+          <a href="#overview">Overview</a><a href="#watchlist">Watchlist</a
+          ><a href="#alerts">Alerts</a><a href="#journal">Journal</a>
+        </nav>
+        <span class="status" id="status" role="status">Connecting</span>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero">
+        <img
+          class="hero-art"
+          src="assets/market.webp"
+          alt=""
+          fetchpriority="high"
+        />
+        <div class="hero-copy">
+          <span class="eyebrow" id="dateline">MARKET DESK</span>
+          <h1>Market overview<span>.</span></h1>
+          <p>Prices, momentum and the moves worth a closer look.</p>
+        </div>
+      </section>
+      <div id="body"></div>
+    </main>
+    <dialog id="detail">
+      <div class="dialog-head">
+        <span class="eyebrow">ASSET WORKSPACE</span
+        ><button class="close" aria-label="Close workspace">×</button>
+      </div>
+      <div id="workspace"></div>
+    </dialog>
+    <div id="notice" role="status"></div>
+    <footer class="wrap">
+      <span>Coinfolio</span
+      ><span id="source">Binance spot market data · USDT pairs</span>
+    </footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
